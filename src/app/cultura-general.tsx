@@ -16,6 +16,7 @@ import {
     PREGUNTAS_CULTURA_GENERAL,
     PreguntaCultura,
 } from '../data/culturaGeneralData';
+import { cargarPreguntasModulo } from '../services/bancoPreguntas';
 
 const COLORES_OPCION = ['#FF7043', '#42A5F5', '#66BB6A', '#AB47BC'];
 
@@ -44,18 +45,41 @@ function barajar<T>(lista: T[]): T[] {
   return copia;
 }
 
+function esPreguntaValida(item: unknown): item is PreguntaCultura {
+  if (!item || typeof item !== 'object') return false;
+  const p = item as Partial<PreguntaCultura>;
+  const nivelOk = p.nivel === 'basico' || p.nivel === 'intermedio' || p.nivel === 'avanzado';
+  return (
+    typeof p.id === 'string' &&
+    nivelOk &&
+    typeof p.pregunta === 'string' &&
+    Array.isArray(p.opciones) &&
+    p.opciones.length >= 2 &&
+    typeof p.respuestaCorrecta === 'string'
+  );
+}
+
+function normalizarPregunta(item: PreguntaCultura, idx: number): PreguntaCultura {
+  return {
+    ...item,
+    categoria: item.categoria || 'Cultura General',
+    explicacion: item.explicacion || `La respuesta correcta es ${item.respuestaCorrecta}.`,
+    pista: item.pista || 'Observa bien cada opción antes de elegir.',
+    color: item.color || COLORES_OPCION[idx % COLORES_OPCION.length],
+  };
+}
+
 export default function CulturaGeneralScreen() {
   const router = useRouter();
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const sesionRef = useRef(0);
   const bloqueoRef = useRef(false);
+  const bancoRef = useRef<PreguntaCultura[]>(PREGUNTAS_CULTURA_GENERAL);
 
-  // Animación de estrella grande que sube hacia el contador superior
   const estrellaSubidaY = useRef(new Animated.Value(0)).current;
   const estrellaEscala = useRef(new Animated.Value(0.65)).current;
   const estrellaOpacidad = useRef(new Animated.Value(0)).current;
 
-  // Cola de preguntas sin repetir por cada nivel hasta agotar todas
   const colasPorNivelRef = useRef<Record<NivelCultura, PreguntaCultura[]>>({
     basico: [],
     intermedio: [],
@@ -173,8 +197,9 @@ export default function CulturaGeneralScreen() {
 
   const obtenerSiguienteDeCola = (nivelObjetivo: NivelCultura): PreguntaCultura => {
     if (colasPorNivelRef.current[nivelObjetivo].length === 0) {
-      const pool = PREGUNTAS_CULTURA_GENERAL.filter((p) => p.nivel === nivelObjetivo);
-      colasPorNivelRef.current[nivelObjetivo] = barajar(pool);
+      const pool = bancoRef.current.filter((p) => p.nivel === nivelObjetivo);
+      const fuente = pool.length > 0 ? pool : bancoRef.current;
+      colasPorNivelRef.current[nivelObjetivo] = barajar(fuente);
       respondidasEnCicloRef.current[nivelObjetivo] = 0;
     }
 
@@ -183,7 +208,8 @@ export default function CulturaGeneralScreen() {
 
   const cargarPregunta = (
     nivelObjetivo: NivelCultura = nivel,
-    reiniciarCiclo = false
+    reiniciarCiclo = false,
+    reproducirVoz = true
   ) => {
     limpiarTodo();
     const sesionActual = sesionRef.current;
@@ -204,15 +230,48 @@ export default function CulturaGeneralScreen() {
     setPreguntaActual(elegida);
     setMensajeZorro(elegida.pregunta);
 
-    programarTimer(() => {
-      if (sesionRef.current !== sesionActual) return;
-      decirTexto(elegida.pregunta, sesionActual);
-    }, 150);
+    if (reproducirVoz) {
+      programarTimer(() => {
+        if (sesionRef.current !== sesionActual) return;
+        decirTexto(elegida.pregunta, sesionActual);
+      }, 150);
+    }
+  };
+
+  const aplicarNuevoBanco = (preguntasCandidatas: unknown[], reproducirVoz: boolean) => {
+    const validas = preguntasCandidatas
+      .filter(esPreguntaValida)
+      .map((item, idx) => normalizarPregunta(item, idx));
+
+    if (validas.length === 0) return;
+
+    bancoRef.current = validas;
+    colasPorNivelRef.current = { basico: [], intermedio: [], avanzado: [] };
+    respondidasEnCicloRef.current = { basico: 0, intermedio: 0, avanzado: 0 };
+
+    if (!bloqueoRef.current && nivelSugerido === null) {
+      cargarPregunta(nivel, true, reproducirVoz);
+    }
   };
 
   useEffect(() => {
-    cargarPregunta('basico', true);
+    let montado = true;
+    cargarPregunta('basico', true, true);
+
+    cargarPreguntasModulo<PreguntaCultura>({
+      modulo: 'cultura',
+      respaldoLocal: PREGUNTAS_CULTURA_GENERAL,
+      onSincronizado: (remotas) => {
+        if (!montado) return;
+        aplicarNuevoBanco(remotas, false);
+      },
+    }).then((iniciales) => {
+      if (!montado || !Array.isArray(iniciales) || iniciales.length === 0) return;
+      aplicarNuevoBanco(iniciales, true);
+    });
+
     return () => {
+      montado = false;
       limpiarTodo();
       Speech.stop();
     };
@@ -250,13 +309,12 @@ export default function CulturaGeneralScreen() {
       const nuevoConteoCiclo = respondidasEnCicloRef.current[nivel] + 1;
       respondidasEnCicloRef.current[nivel] = nuevoConteoCiclo;
 
-      const totalNivel = PREGUNTAS_CULTURA_GENERAL.filter((p) => p.nivel === nivel).length;
-      const completoElNivel = nuevoConteoCiclo >= totalNivel;
+      const totalNivel = bancoRef.current.filter((p) => p.nivel === nivel).length;
+      const completoElNivel = totalNivel > 0 && nuevoConteoCiclo >= totalNivel;
 
       const textoRespuesta = `La respuesta es ${preguntaActual.respuestaCorrecta}. ${preguntaActual.explicacion}`;
       setMensajeZorro(textoRespuesta);
 
-      // Primero lee la respuesta y explicación completa, con la estrella subiendo
       programarTimer(() => {
         if (sesionRef.current !== sesionActual) return;
 

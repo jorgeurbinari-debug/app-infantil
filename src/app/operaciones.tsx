@@ -9,11 +9,14 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { cargarPreguntasModulo } from '../services/bancoPreguntas';
 
 type TipoOperacion = 'suma' | 'resta' | 'multiplicacion' | 'division';
 
 interface FilaOperacion {
   id: string;
+  operacion?: TipoOperacion;
+  tabla?: number;
   expresion: string;
   lecturaVoz: string;
   resultado: number;
@@ -77,6 +80,8 @@ function generarFilasTabla(operacion: TipoOperacion, base: number): FilaOperacio
       const resultado = base + factor;
       return {
         id: `suma-${base}-${factor}`,
+        operacion,
+        tabla: base,
         expresion: `${base} + ${factor} = ${resultado}`,
         lecturaVoz: `${base} más ${factor} es igual a ${resultado}.`,
         resultado,
@@ -90,6 +95,8 @@ function generarFilasTabla(operacion: TipoOperacion, base: number): FilaOperacio
       const resultado = factor;
       return {
         id: `resta-${base}-${factor}`,
+        operacion,
+        tabla: base,
         expresion: `${minuendo} - ${base} = ${resultado}`,
         lecturaVoz: `${minuendo} menos ${base} es igual a ${resultado}.`,
         resultado,
@@ -102,6 +109,8 @@ function generarFilasTabla(operacion: TipoOperacion, base: number): FilaOperacio
       const resultado = base * factor;
       return {
         id: `mult-${base}-${factor}`,
+        operacion,
+        tabla: base,
         expresion: `${base} × ${factor} = ${resultado}`,
         lecturaVoz: `${base} por ${factor} es igual a ${resultado}.`,
         resultado,
@@ -114,6 +123,8 @@ function generarFilasTabla(operacion: TipoOperacion, base: number): FilaOperacio
     const resultado = factor;
     return {
       id: `div-${base}-${factor}`,
+      operacion,
+      tabla: base,
       expresion: `${dividendo} ÷ ${base} = ${resultado}`,
       lecturaVoz: `${dividendo} entre ${base} es igual a ${resultado}.`,
       resultado,
@@ -121,6 +132,17 @@ function generarFilasTabla(operacion: TipoOperacion, base: number): FilaOperacio
       pista: `Si repartes ${dividendo} en grupos de ${base}, obtienes ${resultado}.`,
     };
   });
+}
+
+function esFilaValida(item: unknown): item is FilaOperacion {
+  if (!item || typeof item !== 'object') return false;
+  const f = item as Partial<FilaOperacion>;
+  return (
+    typeof f.id === 'string' &&
+    typeof f.expresion === 'string' &&
+    typeof f.resultado === 'number' &&
+    Number.isFinite(f.resultado)
+  );
 }
 
 function crearCuatroOpcionesNumericas(
@@ -155,11 +177,35 @@ export default function OperacionesScreen() {
   const router = useRouter();
   const [operacionActiva, setOperacionActiva] = useState<TipoOperacion>('suma');
   const [tablaActiva, setTablaActiva] = useState<number>(1);
+  const bancoRemotoRef = useRef<FilaOperacion[]>([]);
 
-  const filas = useMemo(
-    () => generarFilasTabla(operacionActiva, tablaActiva),
-    [operacionActiva, tablaActiva]
+  const obtenerFilasDisponibles = (
+    op: TipoOperacion,
+    tabla: number
+  ): FilaOperacion[] => {
+    const filtradas = bancoRemotoRef.current.filter(
+      (item) => item.operacion === op && item.tabla === tabla
+    );
+    if (filtradas.length >= 10) {
+      return filtradas.slice(0, 10);
+    }
+    return generarFilasTabla(op, tabla);
+  };
+
+  const obtenerPoolRetos = (op: TipoOperacion, tabla: number): FilaOperacion[] => {
+    const filtradas = bancoRemotoRef.current.filter(
+      (item) => item.operacion === op && item.tabla === tabla
+    );
+    return filtradas.length > 0 ? filtradas : generarFilasTabla(op, tabla);
+  };
+
+  const [filas, setFilas] = useState<FilaOperacion[]>(() =>
+    generarFilasTabla('suma', 1)
   );
+
+  useEffect(() => {
+    setFilas(obtenerFilasDisponibles(operacionActiva, tablaActiva));
+  }, [operacionActiva, tablaActiva]);
 
   const [filaSeleccionada, setFilaSeleccionada] = useState<FilaOperacion>(() =>
     generarFilasTabla('suma', 1)[0]
@@ -178,8 +224,10 @@ export default function OperacionesScreen() {
 
   const siguienteRetoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const configActual =
-    OPERACIONES_CONFIG.find((op) => op.key === operacionActiva) ?? OPERACIONES_CONFIG[0];
+  const configActual = useMemo(
+    () => OPERACIONES_CONFIG.find((op) => op.key === operacionActiva) ?? OPERACIONES_CONFIG[0],
+    [operacionActiva]
+  );
 
   const limpiarTimeout = () => {
     if (siguienteRetoTimeoutRef.current) {
@@ -198,9 +246,32 @@ export default function OperacionesScreen() {
   };
 
   useEffect(() => {
+    let montado = true;
     const inicial = generarFilasTabla('suma', 1)[0];
     hablar(`¡Hola! Empezamos con la Suma, tabla del 1. ${inicial.lecturaVoz}`);
+
+    cargarPreguntasModulo<FilaOperacion>({
+      modulo: 'operaciones',
+      respaldoLocal: generarFilasTabla('suma', 1),
+      onSincronizado: (remotas) => {
+        if (!montado) return;
+        const validas = remotas.filter(esFilaValida);
+        if (validas.length > 0) {
+          bancoRemotoRef.current = validas;
+          setFilas(obtenerFilasDisponibles(operacionActiva, tablaActiva));
+        }
+      },
+    }).then((iniciales) => {
+      if (!montado) return;
+      const validas = iniciales.filter(esFilaValida);
+      if (validas.length > 0) {
+        bancoRemotoRef.current = validas;
+        setFilas(obtenerFilasDisponibles(operacionActiva, tablaActiva));
+      }
+    });
+
     return () => {
+      montado = false;
       limpiarTimeout();
       Speech.stop();
     };
@@ -212,7 +283,8 @@ export default function OperacionesScreen() {
     setCelebracion(null);
     setOperacionActiva(nuevaOp);
 
-    const nuevasFilas = generarFilasTabla(nuevaOp, tablaActiva);
+    const nuevasFilas = obtenerFilasDisponibles(nuevaOp, tablaActiva);
+    setFilas(nuevasFilas);
     setFilaSeleccionada(nuevasFilas[0]);
 
     const opInfo = OPERACIONES_CONFIG.find((o) => o.key === nuevaOp);
@@ -231,7 +303,8 @@ export default function OperacionesScreen() {
     setCelebracion(null);
     setTablaActiva(nuevaTabla);
 
-    const nuevasFilas = generarFilasTabla(operacionActiva, nuevaTabla);
+    const nuevasFilas = obtenerFilasDisponibles(operacionActiva, nuevaTabla);
+    setFilas(nuevasFilas);
     setFilaSeleccionada(nuevasFilas[0]);
 
     const msg = `Tabla del ${nuevaTabla} de ${configActual.titulo.toLowerCase()}. ${nuevasFilas[0].lecturaVoz}`;
@@ -258,7 +331,7 @@ export default function OperacionesScreen() {
     setBloqueadoPorAcierto(false);
     setCelebracion(null);
 
-    const poolFilas = generarFilasTabla(opForzada, tablaForzada);
+    const poolFilas = obtenerPoolRetos(opForzada, tablaForzada);
     const elegida = poolFilas[Math.floor(Math.random() * poolFilas.length)];
 
     const sinIgual = elegida.expresion.split('=')[0].trim();
@@ -314,7 +387,7 @@ export default function OperacionesScreen() {
       }, 8000);
     } else {
       setCelebracion(null);
-      const msg = `Casi, esa no es la respuesta. Volvamos a intentarlo.`;
+      const msg = 'Casi, esa no es la respuesta. Volvamos a intentarlo.';
       setMensajeZorro(msg);
       hablar(msg);
     }

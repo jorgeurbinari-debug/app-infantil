@@ -9,8 +9,11 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { cargarPreguntasModulo } from '../services/bancoPreguntas';
 
 interface RaizItem {
+  id?: string;
+  nivel?: 'basico' | 'intermedio' | 'avanzado';
   raiz: number;
   cuadrado: number;
   expresion: string;
@@ -133,8 +136,25 @@ const RAICES_CUADRADAS: RaizItem[] = [
 
 const COLORES_OPCIONES = ['#FF7043', '#42A5F5', '#66BB6A', '#AB47BC'];
 
-function crearCuatroOpcionesRaiz(respuestaCorrecta: number): number[] {
-  const todasRaices = RAICES_CUADRADAS.map((r) => r.raiz);
+function esRaizValida(item: unknown): item is RaizItem {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Partial<RaizItem>;
+  return (
+    typeof r.raiz === 'number' &&
+    typeof r.cuadrado === 'number' &&
+    typeof r.expresion === 'string' &&
+    typeof r.lecturaVoz === 'string' &&
+    typeof r.pista === 'string'
+  );
+}
+
+function crearCuatroOpcionesRaiz(
+  respuestaCorrecta: number,
+  catalogo: RaizItem[] = RAICES_CUADRADAS
+): number[] {
+  const poolRaices = catalogo.map((r) => r.raiz);
+  const respaldo = RAICES_CUADRADAS.map((r) => r.raiz);
+  const todasRaices = Array.from(new Set([...poolRaices, ...respaldo]));
   const setOpciones = new Set<number>([respuestaCorrecta]);
 
   const candidatas = todasRaices
@@ -146,11 +166,19 @@ function crearCuatroOpcionesRaiz(respuestaCorrecta: number): number[] {
     setOpciones.add(v);
   }
 
+  let extra = 1;
+  while (setOpciones.size < 4) {
+    if (!setOpciones.has(extra)) setOpciones.add(extra);
+    extra++;
+  }
+
   return Array.from(setOpciones).sort(() => Math.random() - 0.5);
 }
 
 export default function RaizCuadradaScreen() {
   const router = useRouter();
+  const bancoRemotoRef = useRef<RaizItem[]>(RAICES_CUADRADAS);
+
   const [itemActivo, setItemActivo] = useState<RaizItem>(RAICES_CUADRADAS[0]);
   const [mensajeZorro, setMensajeZorro] = useState(
     `${RAICES_CUADRADAS[0].lecturaVoz} ${RAICES_CUADRADAS[0].pista}`
@@ -182,10 +210,31 @@ export default function RaizCuadradaScreen() {
   };
 
   useEffect(() => {
+    let montado = true;
     hablar(
       `¡Hola! Vamos a aprender la raíz cuadrada. Buscamos qué número multiplicado por sí mismo da el número de adentro. ${RAICES_CUADRADAS[0].lecturaVoz}`
     );
+
+    cargarPreguntasModulo<RaizItem>({
+      modulo: 'raiz-cuadrada',
+      respaldoLocal: RAICES_CUADRADAS,
+      onSincronizado: (remotas) => {
+        if (!montado) return;
+        const validas = remotas.filter(esRaizValida);
+        if (validas.length > 0) {
+          bancoRemotoRef.current = validas;
+        }
+      },
+    }).then((iniciales) => {
+      if (!montado) return;
+      const validas = iniciales.filter(esRaizValida);
+      if (validas.length > 0) {
+        bancoRemotoRef.current = validas;
+      }
+    });
+
     return () => {
+      montado = false;
       limpiarTimeout();
       Speech.stop();
     };
@@ -207,11 +256,12 @@ export default function RaizCuadradaScreen() {
     setBloqueadoPorAcierto(false);
     setCelebracion(null);
 
-    const elegido =
-      RAICES_CUADRADAS[Math.floor(Math.random() * RAICES_CUADRADAS.length)];
+    const catalogo =
+      bancoRemotoRef.current.length > 0 ? bancoRemotoRef.current : RAICES_CUADRADAS;
+    const elegido = catalogo[Math.floor(Math.random() * catalogo.length)];
     setObjetivoReto(elegido);
 
-    const valores = crearCuatroOpcionesRaiz(elegido.raiz);
+    const valores = crearCuatroOpcionesRaiz(elegido.raiz, catalogo);
     const listaOpciones: OpcionRaiz[] = valores.map((val, idx) => ({
       id: `raiz-${elegido.cuadrado}-${val}-${idx}`,
       valor: val,
@@ -252,6 +302,8 @@ export default function RaizCuadradaScreen() {
       hablar(msg);
     }
   };
+
+  const filasVisuales = Math.min(Math.max(itemActivo.raiz, 1), 10);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -330,9 +382,9 @@ export default function RaizCuadradaScreen() {
               </Text>
 
               <View style={styles.cuadriculaWrap}>
-                {Array.from({ length: itemActivo.raiz }).map((_, filaIdx) => (
+                {Array.from({ length: filasVisuales }).map((_, filaIdx) => (
                   <View key={filaIdx} style={styles.filaCuadricula}>
-                    {Array.from({ length: itemActivo.raiz }).map((__, colIdx) => (
+                    {Array.from({ length: filasVisuales }).map((__, colIdx) => (
                       <View
                         key={`${filaIdx}-${colIdx}`}
                         style={[

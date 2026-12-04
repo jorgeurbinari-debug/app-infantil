@@ -9,6 +9,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { cargarPreguntasModulo } from '../services/bancoPreguntas';
 
 type ModoRetoAvanzado = 'combinada' | 'problema';
 type ModoResolucion = 'seleccion' | 'guiado' | 'libre';
@@ -376,6 +377,19 @@ const RETOS_AVANZADOS: RetoAvanzadoItem[] = [
 
 const COLORES_OPCIONES = ['#FF7043', '#42A5F5', '#66BB6A', '#AB47BC'];
 
+function esRetoValido(item: unknown): item is RetoAvanzadoItem {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Partial<RetoAvanzadoItem>;
+  return (
+    typeof r.id === 'string' &&
+    (r.tipo === 'combinada' || r.tipo === 'problema') &&
+    typeof r.enunciado === 'string' &&
+    typeof r.respuesta === 'number' &&
+    Array.isArray(r.pasos) &&
+    r.pasos.length > 0
+  );
+}
+
 function crearCuatroOpcionesNumericas(
   respuestaCorrecta: number,
   minimo = 1,
@@ -406,6 +420,8 @@ function crearCuatroOpcionesNumericas(
 
 export default function CombinadasScreen() {
   const router = useRouter();
+  const catalogoRef = useRef<RetoAvanzadoItem[]>(RETOS_AVANZADOS);
+
   const [retoActual, setRetoActual] = useState<RetoAvanzadoItem>(RETOS_AVANZADOS[0]);
   const [filtroActivo, setFiltroActivo] = useState<ModoRetoAvanzado | undefined>(undefined);
   const [mensajeZorro, setMensajeZorro] = useState(
@@ -433,7 +449,7 @@ export default function CombinadasScreen() {
   const hablar = (texto: string) => {
     Speech.stop();
     Speech.speak(texto, {
-      language: 'es-ES',
+      language: 'es-PE',
       rate: 0.88,
       pitch: 1.05,
     });
@@ -459,12 +475,17 @@ export default function CombinadasScreen() {
     setMostrarOpciones(false);
     setPasoCompletado(false);
 
+    const fuente =
+      catalogoRef.current.length > 0 ? catalogoRef.current : RETOS_AVANZADOS;
     const pool = filtroTipo
-      ? RETOS_AVANZADOS.filter((r) => r.tipo === filtroTipo)
-      : RETOS_AVANZADOS;
+      ? fuente.filter((r) => r.tipo === filtroTipo)
+      : fuente;
 
-    const sinRepetir = actualId ? pool.filter((r) => r.id !== actualId) : pool;
-    const origen = sinRepetir.length > 0 ? sinRepetir : pool;
+    const basePool = pool.length > 0 ? pool : RETOS_AVANZADOS;
+    const sinRepetir = actualId
+      ? basePool.filter((r) => r.id !== actualId)
+      : basePool;
+    const origen = sinRepetir.length > 0 ? sinRepetir : basePool;
     const elegido = origen[Math.floor(Math.random() * origen.length)];
 
     const preguntaVisible =
@@ -479,9 +500,30 @@ export default function CombinadasScreen() {
   };
 
   useEffect(() => {
+    let montado = true;
     setOpciones(generarOpcionesParaReto(RETOS_AVANZADOS[0]));
     hablar(RETOS_AVANZADOS[0].vozPregunta);
+
+    cargarPreguntasModulo<RetoAvanzadoItem>({
+      modulo: 'combinadas',
+      respaldoLocal: RETOS_AVANZADOS,
+      onSincronizado: (remotas) => {
+        if (!montado) return;
+        const validas = remotas.filter(esRetoValido);
+        if (validas.length > 0) {
+          catalogoRef.current = validas;
+        }
+      },
+    }).then((iniciales) => {
+      if (!montado) return;
+      const validas = iniciales.filter(esRetoValido);
+      if (validas.length > 0) {
+        catalogoRef.current = validas;
+      }
+    });
+
     return () => {
+      montado = false;
       limpiarTimeout();
       Speech.stop();
     };
@@ -532,7 +574,8 @@ export default function CombinadasScreen() {
       hablar(retoActual.pasos[anterior].voz);
     } else {
       setModoResolucion('seleccion');
-      const mensaje = 'Puedes aprender paso a paso o resolver por tu cuenta. ¿Qué prefieres?';
+      const mensaje =
+        'Puedes aprender paso a paso o resolver por tu cuenta. ¿Qué prefieres?';
       setMensajeZorro(mensaje);
       hablar(mensaje);
     }
@@ -612,23 +655,43 @@ export default function CombinadasScreen() {
 
         <View style={styles.filtrosRow}>
           <TouchableOpacity
-            style={styles.filtroBtn}
+            style={[
+              styles.filtroBtn,
+              filtroActivo === 'combinada' && styles.filtroBtnActivo,
+            ]}
             onPress={() => {
               setFiltroActivo('combinada');
               cargarReto('combinada', retoActual.id);
             }}
           >
-            <Text style={styles.filtroTexto}>🧮 Combinadas</Text>
+            <Text
+              style={[
+                styles.filtroTexto,
+                filtroActivo === 'combinada' && styles.filtroTextoActivo,
+              ]}
+            >
+              🧮 Combinadas
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.filtroBtn}
+            style={[
+              styles.filtroBtn,
+              filtroActivo === 'problema' && styles.filtroBtnActivo,
+            ]}
             onPress={() => {
               setFiltroActivo('problema');
               cargarReto('problema', retoActual.id);
             }}
           >
-            <Text style={styles.filtroTexto}>📝 Problemas</Text>
+            <Text
+              style={[
+                styles.filtroTexto,
+                filtroActivo === 'problema' && styles.filtroTextoActivo,
+              ]}
+            >
+              📝 Problemas
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -659,7 +722,8 @@ export default function CombinadasScreen() {
               onPress={() => {
                 setModoResolucion('libre');
                 setMostrarOpciones(true);
-                const msg = '¡Ahora te toca! Elige la respuesta que consideres correcta.';
+                const msg =
+                  '¡Ahora te toca! Elige la respuesta que consideres correcta.';
                 setMensajeZorro(msg);
                 hablar(msg);
               }}
@@ -673,7 +737,9 @@ export default function CombinadasScreen() {
           <View style={styles.pasosCard}>
             <View style={styles.pasosEncabezado}>
               <Text style={styles.pasosTitulo}>
-                {pasoCompletado ? '¡Terminaste los pasos!' : retoActual.pasos[pasoActual].titulo}
+                {pasoCompletado
+                  ? '¡Terminaste los pasos!'
+                  : retoActual.pasos[pasoActual].titulo}
               </Text>
               <TouchableOpacity style={styles.oirPasoBtn} onPress={escucharPaso}>
                 <Text style={styles.oirPasoTexto}>🔊 Escuchar</Text>
@@ -681,15 +747,23 @@ export default function CombinadasScreen() {
             </View>
             {!pasoCompletado ? (
               <>
-                <Text style={styles.pasoOperacion}>{retoActual.pasos[pasoActual].operacion}</Text>
-                <Text style={styles.pasoExplicacion}>{retoActual.pasos[pasoActual].explicacion}</Text>
-                <Text style={styles.contadorPasos}>Paso {pasoActual + 1} de {retoActual.pasos.length}</Text>
+                <Text style={styles.pasoOperacion}>
+                  {retoActual.pasos[pasoActual].operacion}
+                </Text>
+                <Text style={styles.pasoExplicacion}>
+                  {retoActual.pasos[pasoActual].explicacion}
+                </Text>
+                <Text style={styles.contadorPasos}>
+                  Paso {pasoActual + 1} de {retoActual.pasos.length}
+                </Text>
               </>
             ) : (
               <View style={styles.respuestaFinalCard}>
                 <Text style={styles.respuestaFinalEtiqueta}>Respuesta final</Text>
                 <Text style={styles.respuestaFinalValor}>{retoActual.respuesta}</Text>
-                <Text style={styles.pasoExplicacion}>Ahora responde para comprobar lo que aprendiste.</Text>
+                <Text style={styles.pasoExplicacion}>
+                  Ahora responde para comprobar lo que aprendiste.
+                </Text>
               </View>
             )}
             <View style={styles.navegacionPasos}>
@@ -743,45 +817,47 @@ const styles = StyleSheet.create({
   volverTexto: { fontSize: 15, fontWeight: '800', color: '#E65100' },
   progresoBadge: { backgroundColor: '#FFF3E0', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 16, borderWidth: 2, borderColor: '#FFB74D' },
   progresoTexto: { fontSize: 15, fontWeight: '800', color: '#E65100' },
-  zorroCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 24, padding: 16, marginBottom: 16, borderWidth: 2, borderColor: '#FFE0B2', elevation: 3 },
-  avatarContainer: { width: 72, height: 78, borderRadius: 20, backgroundColor: '#FFF3E0', justifyContent: 'center', alignItems: 'center', marginRight: 14 },
-  zorroEmoji: { fontSize: 38 },
+  zorroCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 24, padding: 14, marginBottom: 16, borderWidth: 2, borderColor: '#FFE0B2', elevation: 3 },
+  avatarContainer: { width: 68, height: 74, borderRadius: 20, backgroundColor: '#FFF3E0', justifyContent: 'center', alignItems: 'center', marginRight: 12 },
+  zorroEmoji: { fontSize: 36 },
   escucharTag: { fontSize: 11, fontWeight: '800', color: '#E65100', marginTop: 2 },
-  globoTexto: { flex: 1, paddingRight: 16 },
-  zorroNombre: { fontSize: 13, fontWeight: '700', color: '#E65100', marginBottom: 3 },
-  zorroMensaje: { fontSize: 15, fontWeight: '600', color: '#37474F', lineHeight: 21 },
-  celebracionBanner: { backgroundColor: '#E8F5E9', borderColor: '#66BB6A', borderWidth: 2, borderRadius: 18, padding: 14, marginBottom: 16, alignItems: 'center' },
-  celebracionTexto: { fontSize: 16, fontWeight: '800', color: '#2E7D32', textAlign: 'center' },
+  globoTexto: { flex: 1 },
+  zorroNombre: { fontSize: 12, fontWeight: '700', color: '#E65100', marginBottom: 2 },
+  zorroMensaje: { fontSize: 14, fontWeight: '600', color: '#37474F', lineHeight: 20 },
+  celebracionBanner: { backgroundColor: '#E8F5E9', borderColor: '#66BB6A', borderWidth: 2, borderRadius: 18, padding: 12, marginBottom: 16, alignItems: 'center' },
+  celebracionTexto: { fontSize: 15, fontWeight: '800', color: '#2E7D32', textAlign: 'center' },
   filtrosRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   filtroBtn: { flex: 1, backgroundColor: '#FFFFFF', paddingVertical: 12, borderRadius: 16, alignItems: 'center', borderWidth: 2, borderColor: '#FFE0B2' },
-  filtroTexto: { fontSize: 14, fontWeight: '800', color: '#263238' },
-  retoCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 20, alignItems: 'center', borderWidth: 3, marginBottom: 20, elevation: 3 },
+  filtroBtnActivo: { backgroundColor: '#FF9800', borderColor: '#E65100' },
+  filtroTexto: { fontSize: 14, fontWeight: '800', color: '#E65100' },
+  filtroTextoActivo: { color: '#FFFFFF' },
+  retoCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 22, alignItems: 'center', borderWidth: 3, marginBottom: 16, elevation: 3 },
   retoTipo: { fontSize: 13, fontWeight: '800', color: '#546E7A', textTransform: 'uppercase', marginBottom: 8 },
   expresionGrande: { fontSize: 30, fontWeight: '900', textAlign: 'center' },
-  problemaTexto: { fontSize: 18, fontWeight: '700', lineHeight: 26, textAlign: 'center' },
-  opcionesGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
-  opcionCard: { width: '48%', borderRadius: 22, paddingVertical: 20, alignItems: 'center', justifyContent: 'center', elevation: 3 },
-  opcionTexto: { fontSize: 28, fontWeight: '900', color: '#FFFFFF' },
-  siguienteBtn: { marginTop: 20, backgroundColor: '#FF9800', paddingVertical: 15, borderRadius: 18, alignItems: 'center' },
-  siguienteTexto: { color: '#FFFFFF', fontWeight: '800', fontSize: 16 },
-  modosResolucionCard: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 16, marginBottom: 18, borderWidth: 2, borderColor: '#FFE0B2', gap: 10 },
-  modosTitulo: { fontSize: 17, fontWeight: '900', color: '#37474F', textAlign: 'center', marginBottom: 4 },
-  aprenderBtn: { backgroundColor: '#5C6BC0', paddingVertical: 15, borderRadius: 16, alignItems: 'center' },
-  resolverBtn: { backgroundColor: '#26A69A', paddingVertical: 15, borderRadius: 16, alignItems: 'center' },
-  modoBtnTexto: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
-  pasosCard: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, marginBottom: 18, borderWidth: 2, borderColor: '#90CAF9', elevation: 3 },
-  pasosEncabezado: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  pasosTitulo: { flex: 1, fontSize: 17, fontWeight: '900', color: '#37474F' },
-  oirPasoBtn: { backgroundColor: '#E3F2FD', paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12 },
-  oirPasoTexto: { color: '#1565C0', fontWeight: '800', fontSize: 12 },
-  pasoOperacion: { fontSize: 28, fontWeight: '900', color: '#1565C0', textAlign: 'center', marginTop: 20, marginBottom: 12 },
-  pasoExplicacion: { fontSize: 16, lineHeight: 24, color: '#37474F', textAlign: 'center', marginVertical: 10, fontWeight: '600' },
-  contadorPasos: { textAlign: 'center', color: '#607D8B', fontWeight: '800', marginTop: 8 },
-  respuestaFinalCard: { backgroundColor: '#E8F5E9', borderRadius: 16, padding: 14, alignItems: 'center', marginVertical: 12 },
+  problemaTexto: { fontSize: 18, fontWeight: '800', textAlign: 'center', lineHeight: 26 },
+  modosResolucionCard: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, borderWidth: 2, borderColor: '#FFE0B2', gap: 12, marginBottom: 16 },
+  modosTitulo: { fontSize: 16, fontWeight: '800', color: '#263238', textAlign: 'center' },
+  aprenderBtn: { backgroundColor: '#26A69A', paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
+  resolverBtn: { backgroundColor: '#42A5F5', paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
+  modoBtnTexto: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  pasosCard: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, borderWidth: 2, borderColor: '#B2DFDB', marginBottom: 16 },
+  pasosEncabezado: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 },
+  pasosTitulo: { flex: 1, fontSize: 16, fontWeight: '900', color: '#00695C' },
+  oirPasoBtn: { backgroundColor: '#E0F2F1', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 12 },
+  oirPasoTexto: { fontSize: 12, fontWeight: '800', color: '#00695C' },
+  pasoOperacion: { fontSize: 22, fontWeight: '900', color: '#263238', textAlign: 'center', marginVertical: 8 },
+  pasoExplicacion: { fontSize: 14, fontWeight: '600', color: '#37474F', textAlign: 'center', lineHeight: 20 },
+  contadorPasos: { fontSize: 12, fontWeight: '800', color: '#78909C', textAlign: 'center', marginTop: 10 },
+  respuestaFinalCard: { backgroundColor: '#E8F5E9', borderRadius: 16, padding: 14, alignItems: 'center', marginVertical: 6 },
   respuestaFinalEtiqueta: { fontSize: 12, fontWeight: '800', color: '#2E7D32', textTransform: 'uppercase' },
-  respuestaFinalValor: { fontSize: 34, fontWeight: '900', color: '#1B5E20', marginVertical: 4 },
-  navegacionPasos: { flexDirection: 'row', gap: 10, marginTop: 18 },
-  pasoAnteriorBtn: { flex: 1, backgroundColor: '#78909C', paddingVertical: 13, borderRadius: 14, alignItems: 'center' },
-  pasoSiguienteBtn: { flex: 1.5, backgroundColor: '#FF9800', paddingVertical: 13, borderRadius: 14, alignItems: 'center' },
-  pasoNavTexto: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', textAlign: 'center' },
+  respuestaFinalValor: { fontSize: 32, fontWeight: '900', color: '#1B5E20', marginVertical: 4 },
+  navegacionPasos: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  pasoAnteriorBtn: { flex: 1, backgroundColor: '#ECEFF1', paddingVertical: 12, borderRadius: 14, alignItems: 'center' },
+  pasoSiguienteBtn: { flex: 1, backgroundColor: '#FF9800', paddingVertical: 12, borderRadius: 14, alignItems: 'center' },
+  pasoNavTexto: { fontSize: 14, fontWeight: '800', color: '#263238' },
+  opcionesGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
+  opcionCard: { width: '48%', borderRadius: 20, paddingVertical: 20, alignItems: 'center', justifyContent: 'center', elevation: 3 },
+  opcionTexto: { fontSize: 26, fontWeight: '900', color: '#FFFFFF' },
+  siguienteBtn: { backgroundColor: '#FF9800', paddingVertical: 15, borderRadius: 18, alignItems: 'center' },
+  siguienteTexto: { color: '#FFFFFF', fontWeight: '800', fontSize: 16 },
 });

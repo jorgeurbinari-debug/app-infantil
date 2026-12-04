@@ -10,10 +10,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PAISES_DEL_MUNDO, PaisMundo } from '../data/paisesMundoData';
+import { cargarPreguntasModulo } from '../services/bancoPreguntas';
 
 type NivelPais = 'basico' | 'intermedio' | 'avanzado';
 
 interface RondaPais {
+  id?: string;
+  nivel?: NivelPais;
   paisItem: PaisMundo;
   pregunta: string;
   opciones: string[];
@@ -39,10 +42,7 @@ function barajar<T>(lista: T[]): T[] {
   return copia;
 }
 
-function construirOpciones(
-  correcta: string,
-  poolValores: string[]
-): string[] {
+function construirOpciones(correcta: string, poolValores: string[]): string[] {
   const unicos = Array.from(new Set(poolValores.filter((v) => v && v !== correcta)));
   const distractores: string[] = [];
 
@@ -54,16 +54,21 @@ function construirOpciones(
   return barajar([correcta, ...distractores]);
 }
 
-function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
+function generarRondaParaPais(
+  nivel: NivelPais,
+  item: PaisMundo,
+  catalogo: PaisMundo[] = PAISES_DEL_MUNDO
+): RondaPais {
   if (nivel === 'basico') {
     const preguntarCapital = Math.random() < 0.5;
     if (preguntarCapital) {
       return {
         paisItem: item,
+        nivel,
         pregunta: `¿Cuál es la capital de ${item.pais}?`,
         opciones: construirOpciones(
           item.capital,
-          PAISES_DEL_MUNDO.map((p) => p.capital)
+          catalogo.map((p) => p.capital)
         ),
         respuestaCorrecta: item.capital,
         pista: `Piensa en la ciudad principal donde funciona el gobierno de ${item.pais}.`,
@@ -73,10 +78,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
 
     return {
       paisItem: item,
+      nivel,
       pregunta: `¿A qué país pertenece la capital "${item.capital}"?`,
       opciones: construirOpciones(
         item.pais,
-        PAISES_DEL_MUNDO.map((p) => p.pais)
+        catalogo.map((p) => p.pais)
       ),
       respuestaCorrecta: item.pais,
       pista: `${item.capital} es la capital de un país del mundo. ¡Busca cuál es!`,
@@ -89,10 +95,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
     if (modo === 0) {
       return {
         paisItem: item,
+        nivel,
         pregunta: `En ${item.pais} (capital: ${item.capital}), ¿cuál es su idioma principal?`,
         opciones: construirOpciones(
           item.idioma,
-          PAISES_DEL_MUNDO.map((p) => p.idioma)
+          catalogo.map((p) => p.idioma)
         ),
         respuestaCorrecta: item.idioma,
         pista: `Observa la región de ${item.pais} y su capital, ${item.capital}.`,
@@ -102,10 +109,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
     if (modo === 1) {
       return {
         paisItem: item,
+        nivel,
         pregunta: `País: ${item.pais} • Idioma: ${item.idioma}. ¿Cuál es su capital?`,
         opciones: construirOpciones(
           item.capital,
-          PAISES_DEL_MUNDO.map((p) => p.capital)
+          catalogo.map((p) => p.capital)
         ),
         respuestaCorrecta: item.capital,
         pista: `El país es ${item.pais} y su idioma es ${item.idioma}.`,
@@ -114,10 +122,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
     }
     return {
       paisItem: item,
+      nivel,
       pregunta: `Capital: ${item.capital} • Idioma: ${item.idioma}. ¿De qué país hablamos?`,
       opciones: construirOpciones(
         item.pais,
-        PAISES_DEL_MUNDO.map((p) => p.pais)
+        catalogo.map((p) => p.pais)
       ),
       respuestaCorrecta: item.pais,
       pista: `Su capital es ${item.capital} y su idioma es ${item.idioma}.`,
@@ -129,10 +138,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
   if (modoAvanzado === 0) {
     return {
       paisItem: item,
+      nivel,
       pregunta: `${item.pais} (Capital: ${item.capital} • Idioma: ${item.idioma}). ¿Cuál es su moneda?`,
       opciones: construirOpciones(
         item.moneda,
-        PAISES_DEL_MUNDO.map((p) => p.moneda)
+        catalogo.map((p) => p.moneda)
       ),
       respuestaCorrecta: item.moneda,
       pista: `Piensa en la moneda oficial usada en ${item.pais}.`,
@@ -142,10 +152,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
   if (modoAvanzado === 1) {
     return {
       paisItem: item,
+      nivel,
       pregunta: `${item.pais} (Capital: ${item.capital} • Moneda: ${item.moneda}). ¿Cuál es su idioma?`,
       opciones: construirOpciones(
         item.idioma,
-        PAISES_DEL_MUNDO.map((p) => p.idioma)
+        catalogo.map((p) => p.idioma)
       ),
       respuestaCorrecta: item.idioma,
       pista: `El país es ${item.pais} y su moneda es ${item.moneda}.`,
@@ -155,10 +166,11 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
   if (modoAvanzado === 2) {
     return {
       paisItem: item,
+      nivel,
       pregunta: `${item.pais} (Idioma: ${item.idioma} • Moneda: ${item.moneda}). ¿Cuál es su capital?`,
       opciones: construirOpciones(
         item.capital,
-        PAISES_DEL_MUNDO.map((p) => p.capital)
+        catalogo.map((p) => p.capital)
       ),
       respuestaCorrecta: item.capital,
       pista: `El país es ${item.pais} y su moneda es ${item.moneda}.`,
@@ -167,15 +179,29 @@ function generarRondaParaPais(nivel: NivelPais, item: PaisMundo): RondaPais {
   }
   return {
     paisItem: item,
+    nivel,
     pregunta: `Capital: ${item.capital} • Idioma: ${item.idioma} • Moneda: ${item.moneda}. ¿Qué país es?`,
     opciones: construirOpciones(
       item.pais,
-      PAISES_DEL_MUNDO.map((p) => p.pais)
+      catalogo.map((p) => p.pais)
     ),
     respuestaCorrecta: item.pais,
     pista: `Su moneda es ${item.moneda} y su capital es ${item.capital}.`,
     explicacion: `Es ${item.pais}: capital ${item.capital}, idioma ${item.idioma} y moneda ${item.moneda}.`,
   };
+}
+
+function esRondaRemotaValida(item: unknown): item is RondaPais {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Partial<RondaPais>;
+  return (
+    typeof r.pregunta === 'string' &&
+    Array.isArray(r.opciones) &&
+    r.opciones.length >= 2 &&
+    typeof r.respuestaCorrecta === 'string' &&
+    typeof r.paisItem?.pais === 'string' &&
+    typeof r.paisItem?.capital === 'string'
+  );
 }
 
 export default function PaisesCapitalesScreen() {
@@ -184,7 +210,7 @@ export default function PaisesCapitalesScreen() {
   const sesionRef = useRef(0);
   const bloqueoRef = useRef(false);
 
-  // Recorre todos los países sin repetir hasta completar el ciclo de 195
+  const rondasRemotasRef = useRef<RondaPais[]>([]);
   const colaPaisesRef = useRef<PaisMundo[]>([]);
   const paisesVistosEnCicloRef = useRef(0);
 
@@ -196,6 +222,17 @@ export default function PaisesCapitalesScreen() {
     const pais = colaPaisesRef.current.pop()!;
     setVistosCiclo(paisesVistosEnCicloRef.current);
     return pais;
+  };
+
+  const construirSiguienteRonda = (nivelObjetivo: NivelPais): RondaPais => {
+    const candidatasNivel = rondasRemotasRef.current.filter(
+      (r) => r.nivel === nivelObjetivo
+    );
+    if (candidatasNivel.length > 0) {
+      return candidatasNivel[Math.floor(Math.random() * candidatasNivel.length)];
+    }
+    const siguientePais = tomarSiguientePais();
+    return generarRondaParaPais(nivelObjetivo, siguientePais, PAISES_DEL_MUNDO);
   };
 
   const [nivel, setNivel] = useState<NivelPais>('basico');
@@ -273,8 +310,7 @@ export default function PaisesCapitalesScreen() {
     setPistaVisible(false);
     setCelebracion(null);
 
-    const siguientePais = tomarSiguientePais();
-    const nueva = generarRondaParaPais(nivelObjetivo, siguientePais);
+    const nueva = construirSiguienteRonda(nivelObjetivo);
     setRonda(nueva);
     setMensajeZorro(nueva.pregunta);
 
@@ -285,7 +321,9 @@ export default function PaisesCapitalesScreen() {
   };
 
   useEffect(() => {
+    let montado = true;
     const sesionActual = sesionRef.current;
+
     programarTimer(() => {
       if (sesionRef.current !== sesionActual) return;
       decirTexto(
@@ -294,7 +332,26 @@ export default function PaisesCapitalesScreen() {
       );
     }, 300);
 
+    cargarPreguntasModulo<RondaPais>({
+      modulo: 'paises',
+      respaldoLocal: [],
+      onSincronizado: (remotas) => {
+        if (!montado) return;
+        const validas = remotas.filter(esRondaRemotaValida);
+        if (validas.length > 0) {
+          rondasRemotasRef.current = validas;
+        }
+      },
+    }).then((iniciales) => {
+      if (!montado) return;
+      const validas = iniciales.filter(esRondaRemotaValida);
+      if (validas.length > 0) {
+        rondasRemotasRef.current = validas;
+      }
+    });
+
     return () => {
+      montado = false;
       limpiarTodo();
       Speech.stop();
     };
@@ -323,12 +380,10 @@ export default function PaisesCapitalesScreen() {
       const completoVuelta = nuevoConteo >= PAISES_DEL_MUNDO.length;
       setMensajeZorro(ronda.explicacion);
 
-      // 1) Primero lee la respuesta y explicación
       programarTimer(() => {
         if (sesionRef.current !== sesionActual) return;
 
         decirTexto(ronda.explicacion, sesionActual, () => {
-          // 2) Luego dice "¡Bravo! Excelente, ganaste una estrella."
           setCelebracion('🎉 ¡Bravo! Excelente, ganaste una estrella ⭐');
           setMensajeZorro(`${ronda.explicacion}\n\n${MENSAJE_BRAVO}`);
 
